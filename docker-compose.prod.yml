@@ -1,0 +1,107 @@
+# Production Docker Compose for A5000 GPU Server
+# Designed for deployment with vLLM, Qdrant, and PostgreSQL
+
+version: '3.8'
+
+services:
+  # PostgreSQL document store
+  postgres:
+    image: postgres:16-alpine
+    container_name: rag-postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-rag}
+      - POSTGRES_USER=${POSTGRES_USER:-rag_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme_in_production}
+    restart: unless-stopped
+    networks:
+      - rag-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rag_user} -d ${POSTGRES_DB:-rag}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Qdrant vector database
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: rag-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+    restart: unless-stopped
+    networks:
+      - rag-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # RAG API server
+  rag:
+    image: andymendez/rag:latest
+    container_name: rag-api
+    ports:
+      - "8001:8080"
+    volumes:
+      - ./rag_storage:/app/rag_storage
+      - ./uploads:/app/uploads
+      - ./.env:/app/.env:ro
+    environment:
+      # Embeddings configuration (vLLM on A5000)
+      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY}
+      - EMBEDDING_API_BASE=${EMBEDDING_API_BASE}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL}
+
+      # Storage
+      - RAG_STORAGE_DIR=/app/rag_storage
+      - UPLOAD_DIR=/app/uploads
+
+      # PostgreSQL document store (internal network)
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=${POSTGRES_DB:-rag}
+      - POSTGRES_USER=${POSTGRES_USER:-rag_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme_in_production}
+
+      # Qdrant vector store (internal network)
+      - QDRANT_URL=http://qdrant:6333
+
+      # Performance tuning for A5000
+      - MAX_CONCURRENT_FILES=${MAX_CONCURRENT_FILES:-5}
+      - EMBEDDING_MAX_ASYNC=${EMBEDDING_MAX_ASYNC:-128}
+      - MAX_PARALLEL_INSERT=${MAX_PARALLEL_INSERT:-32}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+
+    restart: unless-stopped
+    networks:
+      - rag-network
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+  qdrant_storage:
+    driver: local
+
+networks:
+  rag-network:
+    driver: bridge

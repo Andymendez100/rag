@@ -1,0 +1,36 @@
+# Exclude these from Docker build context
+.git
+.gitignore
+.env
+.env.*
+*.md
+!README.md
+LICENSE
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+
+# Data directories
+rag_storage/
+uploads/
+qdrant_storage/
+
+# Development
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
